@@ -203,11 +203,18 @@ export const loadCloudSettings = (userId: string) => loadAll<CloudSetting>('user
 export const loadCloudWords = (userId: string) => loadAll<CloudWord>('user_words', 'word_id.asc', userId);
 
 /** Insert rows the cloud has none of; update the others only if the revision is still the one just read (someone else wrote first → false, and the next round re-reads and decides again). */
+/** F7: the cloud row already holds this value and the same live/deleted state: sending it again only wakes the other devices (the stamps alone are not a change). */
+export function sameAsCloud(body: Record<string, unknown>, cloud: Record<string, unknown>): boolean {
+  const payload = 'value' in body ? 'value' : 'data';
+  if (!same(body[payload] ?? null, cloud[payload] ?? null)) return false;
+  return !!body.deleted_at === !!cloud.deleted_at;
+}
 async function upsertRows(table: string, pk: 'key' | 'word_id', userId: string, items: { id: string; body: Record<string, unknown> }[], existing: Map<string, { revision: number }>): Promise<boolean> {
   const fresh: Record<string, unknown>[] = [];
   for (const { id, body } of items) {
     const cloud = existing.get(id);
     if (!cloud) { fresh.push({ user_id: userId, [pk]: id, ...body, revision: 1 }); continue; }
+    if (sameAsCloud(body, cloud as unknown as Record<string, unknown>)) continue;
     const r = await rest<unknown[]>(`${table}?user_id=eq.${encodeURIComponent(userId)}&${pk}=eq.${encodeURIComponent(id)}&revision=eq.${cloud.revision}`, { method: 'PATCH', prefer: 'return=representation', body: { ...body, revision: cloud.revision + 1 } });
     if (!r.ok || !Array.isArray(r.data) || r.data.length !== 1) return false;
   }

@@ -18,7 +18,7 @@ Realtime publication includes every per-record table; it does NOT include user_p
 
 ## Root causes
 1. **Three copies of the same data, each with its own revision**: the old preferences JSON, the whole-backup blob and the per-record tables. `garden`, `goal`, `words`, `nookLook`, profile are in two or three of them. A device compares revisions per copy, so "the cloud moved on" happens even with one device.
-2. **Every UPDATE bumps `revision` and `updated_at`, even when nothing changed** (triggers `touch_user_sync_record` and `set_user_sync_record_updated_at` do not compare old and new). A client that re-sends the same value makes a realtime event, the other device re-pulls and may re-send: noise, ping-pong, false conflicts (revisions 1,605 on 13 settings rows, 1,282 on 7 words).
+2. **Every UPDATE bumped `revision` and `updated_at`, even when nothing changed** (FIXED 2026-12-01, F7: see below; whether clients really re-sent identical data was not provable from metadata, the high revisions could also be real edits, but the trigger and a client guard now remove the possibility) (triggers `touch_user_sync_record` and `set_user_sync_record_updated_at` do not compare old and new). A client that re-sends the same value makes a realtime event, the other device re-pulls and may re-send: noise, ping-pong, false conflicts (revisions 1,605 on 13 settings rows, 1,282 on 7 words).
 3. **Paths that stopped or never started**: per-day pages (stopped 2026-11-02), settings records (stopped 2026-11-14 while the old JSON kept moving to 11-18), annotations (0 rows), profile/photo (only in the old JSON), device list (0 rows).
 4. **Some data has no per-item home yet**: cover picks, hidden books, on-device overrides, device settings, profile photo (HANDOFF F2): they still ride in the single shared JSON.
 
@@ -39,3 +39,10 @@ Realtime publication includes every per-record table; it does NOT include user_p
 
 ## Tasks (also in HANDOFF Group F)
 See F6-F13 there. Order: F7 (no-op writes) and F9 (find why daily pages and settings stopped) first, they are small and remove most noise; then F8 (one path per datum), F10/F11, F12/F13.
+
+## F7 done (2026-12-01, owner go)
+- Database: migration `20261201000001_sync_no_noop_revisions` (rollback in supabase/rollbacks). An update that changes only updated_at, revision, edited_at, device_id or edit_seq returns the old row: revision and updated_at stay. Tested in a rolled-back transaction on a real row: identical value = revision unchanged; changed value = bumped; tombstone = bumped. No data was changed.
+- App: `sameAsCloud` (settings, words) and an equal-pages check (daily pages) skip a push when the cloud row already holds the value; tests added.
+
+## F9 how to settle it (owner, 2 minutes)
+"Quiet since" may only mean nothing was edited. On the iPhone: add pages for today, change the theme or move a plant. Then ask Claude to look at `user_daily_pages` and `user_settings` (metadata only): a new `updated_at` = the path works; none = a real fault, then read `usePersonalLibrarySync.ts` gating and the sync status.

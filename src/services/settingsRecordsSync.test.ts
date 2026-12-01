@@ -285,3 +285,22 @@ test('switch ON: different goal, intention, name, theme and nook look are not a 
     assert.equal(mergePreferencesFirstSync({ profile: { name: '', photo: 'P1', theme: 'auto' } }, { profile: { name: '', photo: 'P2', theme: 'auto' } }), null);
   } finally { setSettingsRecordsOverride(undefined); }
 });
+
+import { sameAsCloud, pushSettingRows, pushWordRows } from './settingsRecordsSync';
+test('F7: a value the cloud already holds is never sent again (stamps alone are not a change)', async () => {
+  assert.equal(sameAsCloud({ value: { a: 1, b: 2 }, edited_at: 'x', deleted_at: null }, { value: { b: 2, a: 1 }, deleted_at: null }), true, 'key order is not a change');
+  assert.equal(sameAsCloud({ value: 1, deleted_at: null }, { value: 2, deleted_at: null }), false);
+  assert.equal(sameAsCloud({ data: { id: 'w' }, deleted_at: '2026-12-01T00:00:00Z' }, { data: { id: 'w' }, deleted_at: null }), false, 'a delete is a change');
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (u: string, init: any) => { calls.push(`${init?.method || 'GET'} ${String(u).split('/rest/v1/')[1]}`); return new Response('[{"revision":2}]', { status: 200, headers: { 'content-type': 'application/json' } }); };
+  try {
+    const row: any = { user_id: 'u', key: 'theme', value: 'dark', edited_at: '2026-12-01T00:00:00Z', device_id: 'd', edit_seq: 1, revision: 5, deleted_at: null };
+    const ok = await pushSettingRows('u', [{ key: 'theme', value: 'dark', at: Date.now(), deviceId: 'd2', editSeq: 9 }], [row]);
+    assert.equal(ok, true);
+    assert.deepEqual(calls, [], 'same value: no request at all');
+    await pushSettingRows('u', [{ key: 'theme', value: 'light', at: Date.now(), deviceId: 'd2', editSeq: 10 }], [row]);
+    assert.equal(calls.length, 1, 'a real change is sent');
+    assert.ok((calls as string[])[0].startsWith('PATCH user_settings'));
+  } finally { (globalThis as any).fetch = realFetch; }
+});

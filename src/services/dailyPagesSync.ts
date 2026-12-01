@@ -127,6 +127,7 @@ export async function pushDays(userId: string, state: DaySlice, days: string[], 
     const body = { pages: Math.max(0, Math.round(pages)), edited_at: iso(meta?.editedAt ?? 0), device_id: meta?.deviceId || deviceId(), edit_seq: meta?.editSeq ?? 0 };
     const cloud = byDay.get(day);
     if (!cloud) { fresh.push({ user_id: userId, day, ...body, revision: 1 }); continue; }
+    if (cloud.pages === body.pages && !cloud.deleted_at) continue; // F7: the cloud already has these pages: re-sending only wakes the other devices
     const r = await rest<unknown[]>(`user_daily_pages?user_id=eq.${encodeURIComponent(userId)}&day=eq.${day}&revision=eq.${cloud.revision}`, { method: 'PATCH', prefer: 'return=representation', body: { ...body, deleted_at: null, revision: cloud.revision + 1 } });
     if (!r.ok || !Array.isArray(r.data) || r.data.length !== 1) return false; // someone else wrote first: the next round re-reads and decides again
   }
