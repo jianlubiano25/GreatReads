@@ -192,3 +192,4 @@ Files: `services/store/{refresh,refreshAll,shelves,dynamic,goodreadsChoice,bests
 - 2026-11-16: admin check no longer remembers a failure as "not admin"; review screen explains why and re-checks.
 - 2026-11-16: Review catalog Classification tab (terms, keywords & tags, awards).
 - 2026-11-16: Classification tab: published wording, counts, multi-select publish.
+- 2026-12-01: Finished fills book pages; restore clears deletion marks and stamps restored books; publish_agreed_terms.sql (not applied).

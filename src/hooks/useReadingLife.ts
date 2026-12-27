@@ -5,6 +5,7 @@ import { INITIAL_WORDS } from '../data/defaultWords';
 import { normalizeV2, normalizeLegacy, parseBackup } from '../services/stateSanitizer';
 import { computeSnapshot, currentStreakFor, evaluateGarden, markCelebrated, movePlant as movePlantIn, pendingCelebrations, seedGarden } from '../services/garden';
 import { dateKey } from '../services/dates';
+import { finishBookProgress } from '../services/bookProgress';
 import { applyHistoryEdit, applyRating, stampProgress, stampStatus, type HistoryPatch } from '../services/bookHistory';
 import { applyAddBook, type AddDestination, type AddStatus } from '../services/library';
 import { clearableKeysWhenStorageFull, freeSpaceThenRun, LAST_RESORT_KEYS } from '../services/books/cache';
@@ -312,8 +313,11 @@ export function useReadingLife() {
     });
   }, []);
 
+  const allBooksRef = useRef<Book[]>([]);
+  allBooksRef.current = allBooks;
   const setBookStatus = useCallback((bookId: string | number, status: BookStatus) => {
     const idKey = String(bookId);
+    const pageCount = allBooksRef.current.find(b => String(b.id) === idKey)?.pageCount || 0;
     setState(prev => {
       const next = {
         ...prev,
@@ -323,7 +327,9 @@ export function useReadingLife() {
         },
         history: { ...prev.history, [idKey]: stampStatus(prev.history[idKey], prev.status[idKey], status, getTodayKey(), Date.now()) },
       };
-      return prev.status[idKey] === status ? next : withEdits(next, 'status', [idKey]);
+      if (prev.status[idKey] === status) return next;
+      const edited = withEdits(next, 'status', [idKey]);
+      return status === 'done' ? finishBookProgress(edited, idKey, pageCount) : edited; // Finished = last page reached
     });
   }, []);
 
@@ -587,6 +593,9 @@ export function useReadingLife() {
         for (const item of before.highlights[id] || []) if (!nextHighlights.has(item.id)) markPersonalAnnotationDeleted(id, item.id);
       }
     }
+    // A restore is the reader's own, newest decision: a restored book is no longer "deleted on this device" (it uploads again), and its status, pages, rating and add time count as edits made now,
+    // so an older copy or a deletion still held in the cloud cannot bring the old library back on the next sync.
+    for (const id of restoredIds) unmarkPersonalBookDeleted(id);
     restoreCoverPicksFromBackup(jsonStr); // a backup made before picks existed leaves the current picks alone
     restoreNookLook(jsonStr); // likewise for a backup made before the nook look was saved
     restoreDeviceSettings(jsonStr); // and for one made before store layout, fonts, nook toggles and name choices were saved
@@ -598,7 +607,8 @@ export function useReadingLife() {
     });
     let garden = evaluateGarden(restored.garden, snap, Date.now(), { silent: true });
     garden = markCelebrated(garden, Object.keys(garden.plants));
-    setState({ ...restored, garden });
+    const stamped = withEdits(withEdits(withEdits(withEdits(restored, 'hidden', restored.customBooks.map(b => String(b.id))), 'status', Object.keys(restored.status)), 'rating', Object.keys(restored.ratings)), 'progress', Object.keys(restored.currentPage));
+    setState({ ...stamped, garden });
     return true;
   }, []);
 
