@@ -193,3 +193,4 @@ Files: `services/store/{refresh,refreshAll,shelves,dynamic,goodreadsChoice,bests
 - 2026-11-16: Review catalog Classification tab (terms, keywords & tags, awards).
 - 2026-11-16: Classification tab: published wording, counts, multi-select publish.
 - 2026-12-01: Finished fills book pages; restore clears deletion marks and stamps restored books; publish_agreed_terms.sql (not applied).
+- 2026-12-27: Compare with cloud + Merge both; save the pre-restore copy as a file (stateDiff.ts, CloudBackupSection).

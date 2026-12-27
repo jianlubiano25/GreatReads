@@ -3,6 +3,7 @@ import { authVersion, currentUser, subscribeAuth } from '../services/supabase';
 import { backUpNow, cloudStatus, fetchCloudBackup, getSafetyCopy, isAutoBackup, lastSynced, markRestored, saveSafetyCopy, setAutoBackup, type CloudStatus } from '../services/cloudSync';
 import { describeSettingValue, loadSettingTies, requestSettingTieResolution, SETTING_LABELS } from '../services/settingsRecordsSync';
 import { loadDailyTies, requestDailyTieResolution } from '../services/dailyPagesSync';
+import { compareBackups, differs, mergeBackups, type DiffRow } from '../services/stateDiff';
 import { hasLibrarySyncConflicts, hasPendingLibrarySync, librarySyncAccountAllowed, requestLibraryUseCloud, resolveLibraryConflictsToLocal } from '../services/librarySync';
 
 /** Saves backup text as a file (Files app on iPhone/iPad, Downloads on a computer). Returns false when the device refused. */
@@ -30,6 +31,7 @@ export const CloudBackupSection: React.FC<{ onExportBackup: () => string; onImpo
   const [confirm, setConfirm] = useState<'restore' | 'replace' | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [, refreshSync] = useState(0);
+  const [cmp, setCmp] = useState<{ source: 'cloud' | 'safety'; rows: DiffRow[]; json: string; revision?: number } | null>(null);
   const conflict = lastSynced().conflict;
 
   useEffect(() => {
@@ -71,6 +73,27 @@ export const CloudBackupSection: React.FC<{ onExportBackup: () => string; onImpo
     if (!onImportBackup(r.json)) return done(false, 'The cloud backup could not be read. Nothing was changed.');
     markRestored(r.revision, r.json);
     done(true, 'Restored from your account. The library as it was before is kept on this device in case you need it.');
+  };
+
+  // Compare this device with the cloud backup (or the copy saved before the last restore): what is only here, only there, different. Nothing changes until you choose.
+  const compare = async (source: 'cloud' | 'safety') => {
+    setBusy(true); setMsg(null); setCmp(null);
+    let json = '', revision: number | undefined;
+    if (source === 'cloud') { const r = await fetchCloudBackup(); if (!r.ok) return done(false, r.error); json = r.json; revision = r.revision; } else json = getSafetyCopy();
+    const rows = compareBackups(onExportBackup(), json);
+    if (!rows) return done(false, 'That copy could not be read. Nothing was changed.');
+    setCmp({ source, rows, json, revision }); setBusy(false);
+  };
+  const mergeIn = () => {
+    if (!cmp) return;
+    setBusy(true);
+    const merged = mergeBackups(onExportBackup(), cmp.json);
+    if (!merged) return done(false, 'The merge could not be made. Nothing was changed.');
+    saveSafetyCopy(onExportBackup());
+    if (!onImportBackup(merged)) return done(false, 'The merged copy could not be read. Nothing was changed.');
+    if (cmp.source === 'cloud' && cmp.revision !== undefined) markRestored(cmp.revision, cmp.json);
+    setCmp(null);
+    done(true, 'Merged: everything from both copies is on this device now. Tap Back up now to save it to your account.');
   };
 
   return (
@@ -116,6 +139,28 @@ export const CloudBackupSection: React.FC<{ onExportBackup: () => string; onImpo
         <button type="button" className={btn} disabled={busy || !status} onClick={() => setConfirm('restore')}>Restore from cloud</button>
       </div>
       {conflict && <button type="button" className={btn} disabled={busy} onClick={() => setConfirm('replace')}>Replace the cloud backup with this device</button>}
+      <button type="button" className={btn} disabled={busy || !status} onClick={() => void compare('cloud')}>Compare this device with the cloud</button>
+      {getSafetyCopy() && (
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={btn} disabled={busy} onClick={() => void compare('safety')}>Compare with the copy from before the last restore</button>
+          <button type="button" className={btn} disabled={busy} onClick={() => { if (!saveBackupFile(getSafetyCopy())) setMsg({ ok: false, text: 'This device would not save the file.' }); }}>Save that copy as a file</button>
+        </div>
+      )}
+      {cmp && (
+        <div className="rounded-xl border border-[#e3d7c3] dark:border-[#382f25] p-3 space-y-2 text-xs">
+          <p className="font-semibold">This device compared with {cmp.source === 'cloud' ? 'your cloud backup' : 'the copy from before the last restore'}</p>
+          {!differs(cmp.rows) ? <p>They match. Nothing to merge.</p> : (
+            <ul className="space-y-1">
+              {cmp.rows.map(r => <li key={r.label}><span className="font-semibold">{r.label}:</span> {r.onlyHere} only here · {r.onlyOther} only there · {r.different} different</li>)}
+            </ul>
+          )}
+          {differs(cmp.rows) && <p className="text-[#706256] dark:text-[#a89a8a]">Merge keeps everything from both: books, quotes and words from either side are all kept, a note that differs keeps both texts, and the larger page or day count wins. On a single clashing value (a status or rating) this device wins. A copy of this device is saved first.</p>}
+          <div className="flex gap-2">
+            {differs(cmp.rows) && <button type="button" className={btn} disabled={busy} onClick={mergeIn}>Merge: keep everything from both</button>}
+            <button type="button" className={btn} onClick={() => setCmp(null)}>Close</button>
+          </div>
+        </div>
+      )}
       {confirm && (
         <div className="rounded-xl border border-amber-500/50 p-3 space-y-2 text-xs">
           <p>{confirm === 'restore' ? 'Restoring replaces the library on this device with the cloud copy. The current one is saved aside first.' : 'This overwrites the backup in your account with the library on this device.'}</p>
